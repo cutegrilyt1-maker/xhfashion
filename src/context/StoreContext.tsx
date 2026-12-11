@@ -7,9 +7,11 @@ import {
   getDocs,
   limit,
   query,
+  serverTimestamp,
   where,
+  writeBatch,
 } from 'firebase/firestore';
-import { auth, db, checkFirestoreHealth } from '../lib/firebase';
+import { auth, db, checkFirestoreHealth, withFirestoreTimeout } from '../lib/firebase';
 import {
   DEFAULT_BANNERS,
   DEFAULT_CATEGORIES,
@@ -22,6 +24,14 @@ import {
   hasValidStaticAdminSession,
   verifyStaticAdminPin,
 } from '../lib/adminPinFallback';
+import {
+  clearOfflineStore,
+  hasOfflinePendingChanges,
+  loadOfflineStore,
+  mergeWithOfflineBanners,
+  mergeWithOfflineCategories,
+  mergeWithOfflineProducts,
+} from '../lib/offlineCatalog';
 import type {
   Banner,
   CartItem,
@@ -41,6 +51,8 @@ interface StoreContextValue {
   logoutAdmin: () => Promise<void>;
   firestoreConnected: boolean;
   firestoreStatusNote: string | null;
+  pendingOfflineSync: boolean;
+  syncOfflineChangesToFirestore: () => Promise<{ ok: boolean; error?: string }>;
   products: Product[];
   allAdminProducts: Product[];
   categories: Category[];
@@ -87,6 +99,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
   const [firestoreConnected, setFirestoreConnected] = useState(true);
   const [firestoreStatusNote, setFirestoreStatusNote] = useState<string | null>(null);
+  const [pendingOfflineSync, setPendingOfflineSync] = useState<boolean>(() =>
+    hasOfflinePendingChanges()
+  );
 
   const [products, setProducts] = useState<Product[]>(DEFAULT_PRODUCTS);
   const [allAdminProducts, setAllAdminProducts] = useState<Product[]>([]);
@@ -203,19 +218,32 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const refreshStorefront = useCallback(
     async (forceAdminFetch = false) => {
       setLoadingStore(true);
+      setPendingOfflineSync(hasOfflinePendingChanges());
       try {
         const health = await checkFirestoreHealth();
         setFirestoreConnected(health.connected);
         setFirestoreStatusNote(health.reason || null);
 
         if (!health.connected) {
-          setProducts(DEFAULT_PRODUCTS);
-          setCategories(DEFAULT_CATEGORIES);
-          setBanners(DEFAULT_BANNERS);
-          setSettings(DEFAULT_PUBLIC_SETTINGS);
-          setUsingStarterCatalog(true);
+          const offline = loadOfflineStore();
+          const mergedProducts = mergeWithOfflineProducts(DEFAULT_PRODUCTS);
+          const mergedCats = mergeWithOfflineCategories(DEFAULT_CATEGORIES);
+          const mergedBanners = mergeWithOfflineBanners(DEFAULT_BANNERS);
+          setAllAdminProducts(mergedProducts);
+          setProducts(mergedProducts.filter((p) => p.isActive));
+          setAllAdminCategories(mergedCats);
+          setCategories(mergedCats.filter((c) => c.isActive));
+          setAllAdminBanners(mergedBanners);
+          setBanners(mergedBanners.filter((b) => b.isActive));
+          setSettings({
+            ...DEFAULT_PUBLIC_SETTINGS,
+            ...(offline.settings || {}),
+          });
+          setUsingStarterCatalog(false);
           return;
         }
+
+        const offline = loadOfflineStore();
 
         // 1. Public store settings
         try {
@@ -224,12 +252,19 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             setSettings({
               ...DEFAULT_PUBLIC_SETTINGS,
               ...(settingsSnap.data() as Partial<StorePublicSettings>),
+              ...(offline.settings || {}),
             });
           } else {
-            setSettings(DEFAULT_PUBLIC_SETTINGS);
+            setSettings({
+              ...DEFAULT_PUBLIC_SETTINGS,
+              ...(offline.settings || {}),
+            });
           }
         } catch {
-          setSettings(DEFAULT_PUBLIC_SETTINGS);
+          setSettings({
+            ...DEFAULT_PUBLIC_SETTINGS,
+            ...(offline.settings || {}),
+          });
         }
 
         const adminMode = forceAdminFetch || isAdmin;
@@ -244,14 +279,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             const fetchedCats = catSnap.docs
               .map((d) => ({ id: d.id, ...(d.data() as Omit<Category, 'id'>) }))
               .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
-            if (adminMode) setAllAdminCategories(fetchedCats);
-            setCategories(fetchedCats.filter((c) => c.isActive));
+            const merged = mergeWithOfflineCategories(fetchedCats);
+            if (adminMode) setAllAdminCategories(merged);
+            setCategories(merged.filter((c) => c.isActive));
           } else {
-            if (adminMode) setAllAdminCategories([]);
-            setCategories(DEFAULT_CATEGORIES);
+            const merged = mergeWithOfflineCategories(DEFAULT_CATEGORIES);
+            if (adminMode) setAllAdminCategories(offline.categories.length > 0 ? merged : []);
+            setCategories(merged.filter((c) => c.isActive));
           }
         } catch {
-          setCategories(DEFAULT_CATEGORIES);
+          const merged = mergeWithOfflineCategories(DEFAULT_CATEGORIES);
+          setCategories(merged.filter((c) => c.isActive));
         }
 
         // 3. Banners
@@ -264,14 +302,17 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             const fetchedBanners = bannerSnap.docs
               .map((d) => ({ id: d.id, ...(d.data() as Omit<Banner, 'id'>) }))
               .sort((a, b) => (a.sortOrder ?? 99) - (b.sortOrder ?? 99));
-            if (adminMode) setAllAdminBanners(fetchedBanners);
-            setBanners(fetchedBanners.filter((b) => b.isActive));
+            const merged = mergeWithOfflineBanners(fetchedBanners);
+            if (adminMode) setAllAdminBanners(merged);
+            setBanners(merged.filter((b) => b.isActive));
           } else {
-            if (adminMode) setAllAdminBanners([]);
-            setBanners(DEFAULT_BANNERS);
+            const merged = mergeWithOfflineBanners(DEFAULT_BANNERS);
+            if (adminMode) setAllAdminBanners(offline.banners.length > 0 ? merged : []);
+            setBanners(merged.filter((b) => b.isActive));
           }
         } catch {
-          setBanners(DEFAULT_BANNERS);
+          const merged = mergeWithOfflineBanners(DEFAULT_BANNERS);
+          setBanners(merged.filter((b) => b.isActive));
         }
 
         // 4. Products
@@ -284,8 +325,14 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             const fetchedProducts = prodSnap.docs
               .map((d) => ({ id: d.id, ...(d.data() as Omit<Product, 'id'>) }))
               .sort((a, b) => (a.sortOrder ?? 999) - (b.sortOrder ?? 999));
-            if (adminMode) setAllAdminProducts(fetchedProducts);
-            setProducts(fetchedProducts.filter((p) => p.isActive));
+            const merged = mergeWithOfflineProducts(fetchedProducts);
+            if (adminMode) setAllAdminProducts(merged);
+            setProducts(merged.filter((p) => p.isActive));
+            setUsingStarterCatalog(false);
+          } else if (offline.products.length > 0) {
+            const merged = mergeWithOfflineProducts(DEFAULT_PRODUCTS);
+            if (adminMode) setAllAdminProducts(merged);
+            setProducts(merged.filter((p) => p.isActive));
             setUsingStarterCatalog(false);
           } else {
             if (adminMode) setAllAdminProducts([]);
@@ -293,8 +340,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
             setUsingStarterCatalog(true);
           }
         } catch {
-          setProducts(DEFAULT_PRODUCTS);
-          setUsingStarterCatalog(true);
+          const merged = mergeWithOfflineProducts(DEFAULT_PRODUCTS);
+          setProducts(merged.filter((p) => p.isActive));
+          setUsingStarterCatalog(offline.products.length === 0);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
@@ -305,6 +353,94 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     },
     [isAdmin]
   );
+
+  const syncOfflineChangesToFirestore = useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+  }> => {
+    const offline = loadOfflineStore();
+    try {
+      const batch = writeBatch(db);
+      for (const p of offline.products) {
+        const { id, ...rest } = p;
+        batch.set(
+          doc(db, 'products', id),
+          {
+            ...rest,
+            createdAt: rest.createdAt || serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+      for (const id of offline.deletedProductIds) {
+        batch.delete(doc(db, 'products', id));
+      }
+      for (const c of offline.categories) {
+        const { id, ...rest } = c;
+        batch.set(
+          doc(db, 'categories', id),
+          {
+            ...rest,
+            createdAt: rest.createdAt || serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+      for (const id of offline.deletedCategoryIds) {
+        batch.delete(doc(db, 'categories', id));
+      }
+      for (const b of offline.banners) {
+        const { id, ...rest } = b;
+        batch.set(
+          doc(db, 'banners', id),
+          {
+            ...rest,
+            createdAt: rest.createdAt || serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+      for (const id of offline.deletedBannerIds) {
+        batch.delete(doc(db, 'banners', id));
+      }
+      if (offline.settings) {
+        batch.set(
+          doc(db, 'settings', 'public'),
+          {
+            ...DEFAULT_PUBLIC_SETTINGS,
+            ...offline.settings,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+      for (const o of offline.orders) {
+        const { id, ...rest } = o;
+        batch.set(
+          doc(db, 'orders', id),
+          {
+            ...rest,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+      await withFirestoreTimeout(batch.commit(), 8000, 'Sync to Cloud Firestore');
+      clearOfflineStore();
+      setPendingOfflineSync(false);
+      await refreshStorefront(true);
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to sync local changes to Firestore.',
+      };
+    }
+  }, [refreshStorefront]);
 
   useEffect(() => {
     if (authReady) {
@@ -443,6 +579,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     logoutAdmin,
     firestoreConnected,
     firestoreStatusNote,
+    pendingOfflineSync,
+    syncOfflineChangesToFirestore,
     products,
     allAdminProducts,
     categories,

@@ -10,13 +10,14 @@ import {
   query,
   serverTimestamp,
   setDoc,
-  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import {
   AlertTriangle,
   BarChart3,
   Boxes,
+  CheckCircle2,
+  CloudUpload,
   CreditCard,
   ExternalLink,
   FolderTree,
@@ -36,13 +37,21 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { db, FIREBASE_PROJECT_ID } from '../lib/firebase';
+import { db, FIREBASE_PROJECT_ID, withFirestoreTimeout } from '../lib/firebase';
 import {
   DEFAULT_BANNERS,
   DEFAULT_CATEGORIES,
   DEFAULT_PRODUCTS,
   DEFAULT_PUBLIC_SETTINGS,
 } from '../lib/defaultData';
+import {
+  deleteOfflineCategory,
+  deleteOfflineProduct,
+  isOfflineTimeoutOrUnavailableError,
+  loadOfflineStore,
+  saveOfflineCategory,
+  saveOfflineProduct,
+} from '../lib/offlineCatalog';
 import { formatBDT, getEffectivePrice, getPaymentMethodLabel, slugify } from '../lib/validation';
 import { useStore } from '../context/StoreContext';
 import { AdminProductForm } from '../components/admin/AdminProductForm';
@@ -73,6 +82,8 @@ export function AdminDashboardPage() {
     logoutAdmin,
     firestoreConnected,
     firestoreStatusNote,
+    pendingOfflineSync,
+    syncOfflineChangesToFirestore,
     allAdminProducts,
     allAdminCategories,
     allAdminBanners,
@@ -91,7 +102,9 @@ export function AdminDashboardPage() {
   const [customerNotes, setCustomerNotes] = useState<Record<string, CustomerRecord>>({});
   const [loadingOrders, setLoadingOrders] = useState(false);
   const [seeding, setSeeding] = useState(false);
+  const [syncingOffline, setSyncingOffline] = useState(false);
   const [adminError, setAdminError] = useState<string | null>(null);
+  const [adminNotice, setAdminNotice] = useState<string | null>(null);
 
   // Product management state
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -123,27 +136,45 @@ export function AdminDashboardPage() {
   }, [authReady, isAdmin, navigate]);
 
   const loadAdminData = useCallback(async () => {
-    if (!isAdmin || !firestoreConnected) return;
+    if (!isAdmin) return;
+    const offlineOrders = loadOfflineStore().orders;
+    if (!firestoreConnected) {
+      setOrders(offlineOrders);
+      return;
+    }
     setLoadingOrders(true);
     setAdminError(null);
     try {
       const ordQ = query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(200));
-      const ordSnap = await getDocs(ordQ);
-      setOrders(ordSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Order, 'id'>) })));
+      const ordSnap = await withFirestoreTimeout(getDocs(ordQ), 6000, 'Load orders');
+      const cloudOrders = ordSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<Order, 'id'>) }));
+      const mergedMap = new Map<string, Order>();
+      for (const o of cloudOrders) mergedMap.set(o.id, o);
+      for (const o of offlineOrders) mergedMap.set(o.id, o);
+      setOrders(Array.from(mergedMap.values()));
 
-      const custSnap = await getDocs(query(collection(db, 'customers'), limit(200)));
+      const custSnap = await withFirestoreTimeout(
+        getDocs(query(collection(db, 'customers'), limit(200))),
+        6000,
+        'Load customers'
+      );
       const map: Record<string, CustomerRecord> = {};
       custSnap.docs.forEach((d) => {
         map[d.id] = { id: d.id, ...(d.data() as Omit<CustomerRecord, 'id'>) };
       });
       setCustomerNotes(map);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setAdminError(
-        msg.includes('permission') || msg.includes('PERMISSION_DENIED')
-          ? `Firestore permission denied on project "${FIREBASE_PROJECT_ID}". Update your Firebase Console Firestore Rules to allow admin reads/writes.`
-          : `Unable to load Firestore admin records: ${msg}`
-      );
+      if (offlineOrders.length > 0) {
+        setOrders(offlineOrders);
+      }
+      if (!isOfflineTimeoutOrUnavailableError(err)) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setAdminError(
+          msg.includes('permission') || msg.includes('PERMISSION_DENIED')
+            ? `Firestore permission denied on project "${FIREBASE_PROJECT_ID}". Update your Firebase Console Firestore Rules to allow admin reads/writes.`
+            : `Unable to load Firestore admin records: ${msg}`
+        );
+      }
     } finally {
       setLoadingOrders(false);
     }
@@ -160,6 +191,12 @@ export function AdminDashboardPage() {
   const activeBanners = allAdminBanners.length > 0 ? allAdminBanners : storefrontBanners;
 
   const handleSeedStarterCatalog = async () => {
+    if (!firestoreConnected) {
+      setAdminError(
+        `Cloud Firestore is not enabled yet for "${FIREBASE_PROJECT_ID}". Click "Open Console" above → Firestore Database → Create database, then retry.`
+      );
+      return;
+    }
     setSeeding(true);
     setAdminError(null);
     try {
@@ -226,14 +263,29 @@ export function AdminDashboardPage() {
         ...DEFAULT_PUBLIC_SETTINGS,
         updatedAt: serverTimestamp(),
       });
-      await batch.commit();
+      await withFirestoreTimeout(batch.commit(), 8000, 'Publish starter catalog');
       await refreshStorefront(true);
+      setAdminNotice('Starter catalog published to Cloud Firestore.');
     } catch (err) {
       setAdminError(
         err instanceof Error ? err.message : 'Unable to publish starter catalog to Firestore.'
       );
     } finally {
       setSeeding(false);
+    }
+  };
+
+  const handleSyncOfflineToCloud = async () => {
+    setSyncingOffline(true);
+    setAdminError(null);
+    setAdminNotice(null);
+    const res = await syncOfflineChangesToFirestore();
+    setSyncingOffline(false);
+    if (!res.ok) {
+      setAdminError(res.error || 'Could not sync local changes to Cloud Firestore.');
+    } else {
+      setAdminNotice('All local products, edits, settings, and orders are now synced to Cloud Firestore.');
+      await loadAdminData();
     }
   };
 
@@ -320,25 +372,64 @@ export function AdminDashboardPage() {
 
   const handleToggleProductActive = async (prod: Product) => {
     setAdminError(null);
+    const updated: Product = { ...prod, isActive: !prod.isActive };
     try {
-      await updateDoc(doc(db, 'products', prod.id), {
-        isActive: !prod.isActive,
-        updatedAt: serverTimestamp(),
-      });
+      if (!firestoreConnected) {
+        saveOfflineProduct(updated);
+        await refreshStorefront(true);
+        return;
+      }
+      const { id, ...rest } = updated;
+      await withFirestoreTimeout(
+        setDoc(
+          doc(db, 'products', id),
+          {
+            ...rest,
+            createdAt: prod.createdAt || serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ),
+        6000,
+        'Toggle product visibility'
+      );
       await refreshStorefront(true);
     } catch (err) {
+      if (isOfflineTimeoutOrUnavailableError(err)) {
+        saveOfflineProduct(updated);
+        await refreshStorefront(true);
+        return;
+      }
       setAdminError(err instanceof Error ? err.message : 'Unable to update product status.');
     }
   };
 
   const handleConfirmDeleteProduct = async () => {
     if (!deleteTargetProduct) return;
+    const targetId = deleteTargetProduct.id;
     setAdminError(null);
     try {
-      await deleteDoc(doc(db, 'products', deleteTargetProduct.id));
+      if (!firestoreConnected) {
+        deleteOfflineProduct(targetId);
+        setDeleteTargetProduct(null);
+        await refreshStorefront(true);
+        return;
+      }
+      await withFirestoreTimeout(
+        deleteDoc(doc(db, 'products', targetId)),
+        6000,
+        'Delete product'
+      );
+      deleteOfflineProduct(targetId);
       setDeleteTargetProduct(null);
       await refreshStorefront(true);
     } catch (err) {
+      if (isOfflineTimeoutOrUnavailableError(err)) {
+        deleteOfflineProduct(targetId);
+        setDeleteTargetProduct(null);
+        await refreshStorefront(true);
+        return;
+      }
       setAdminError(err instanceof Error ? err.message : 'Unable to delete product.');
     }
   };
@@ -348,39 +439,85 @@ export function AdminDashboardPage() {
     if (!catName.trim()) return;
     setAdminError(null);
     const id = editingCat?.id || `cat-${slugify(catName)}-${Date.now().toString(36)}`;
-    try {
-      const payload = {
-        name: catName.trim().slice(0, 80),
-        slug: slugify(catName).slice(0, 80),
-        description: catDesc.trim().slice(0, 300),
-        image: editingCat?.image || '',
-        sortOrder: Number(catOrder) || 1,
-        isActive: editingCat?.isActive ?? true,
-        updatedAt: serverTimestamp(),
-      };
-      if (editingCat) {
-        await updateDoc(doc(db, 'categories', editingCat.id), payload);
-      } else {
-        await setDoc(doc(db, 'categories', id), { ...payload, createdAt: serverTimestamp() });
-      }
+    const localCategory: Category = {
+      id,
+      name: catName.trim().slice(0, 80),
+      slug: slugify(catName).slice(0, 80),
+      description: catDesc.trim().slice(0, 300),
+      image: editingCat?.image || '',
+      sortOrder: Number(catOrder) || 1,
+      isActive: editingCat?.isActive ?? true,
+    };
+    const clearCategoryForm = () => {
       setCatName('');
       setCatDesc('');
       setCatOrder('1');
       setEditingCat(null);
+    };
+    try {
+      if (!firestoreConnected) {
+        saveOfflineCategory(localCategory);
+        clearCategoryForm();
+        await refreshStorefront(true);
+        return;
+      }
+      const payload = {
+        name: localCategory.name,
+        slug: localCategory.slug,
+        description: localCategory.description,
+        image: localCategory.image,
+        sortOrder: localCategory.sortOrder,
+        isActive: localCategory.isActive,
+        updatedAt: serverTimestamp(),
+      };
+      await withFirestoreTimeout(
+        setDoc(
+          doc(db, 'categories', id),
+          editingCat ? payload : { ...payload, createdAt: serverTimestamp() },
+          { merge: true }
+        ),
+        6000,
+        'Save category'
+      );
+      clearCategoryForm();
       await refreshStorefront(true);
     } catch (err) {
+      if (isOfflineTimeoutOrUnavailableError(err)) {
+        saveOfflineCategory(localCategory);
+        clearCategoryForm();
+        await refreshStorefront(true);
+        return;
+      }
       setAdminError(err instanceof Error ? err.message : 'Unable to save category.');
     }
   };
 
   const handleDeleteCategory = async () => {
     if (!deleteTargetCat) return;
+    const targetId = deleteTargetCat.id;
     setAdminError(null);
     try {
-      await deleteDoc(doc(db, 'categories', deleteTargetCat.id));
+      if (!firestoreConnected) {
+        deleteOfflineCategory(targetId);
+        setDeleteTargetCat(null);
+        await refreshStorefront(true);
+        return;
+      }
+      await withFirestoreTimeout(
+        deleteDoc(doc(db, 'categories', targetId)),
+        6000,
+        'Delete category'
+      );
+      deleteOfflineCategory(targetId);
       setDeleteTargetCat(null);
       await refreshStorefront(true);
     } catch (err) {
+      if (isOfflineTimeoutOrUnavailableError(err)) {
+        deleteOfflineCategory(targetId);
+        setDeleteTargetCat(null);
+        await refreshStorefront(true);
+        return;
+      }
       setAdminError(err instanceof Error ? err.message : 'Unable to delete category.');
     }
   };
@@ -389,14 +526,38 @@ export function AdminDashboardPage() {
     const nextStock = stockDrafts[prod.id];
     if (typeof nextStock !== 'number' || nextStock < 0) return;
     setAdminError(null);
+    const updated: Product = {
+      ...prod,
+      stock: nextStock,
+      status: nextStock === 0 ? 'out_of_stock' : 'active',
+    };
     try {
-      await updateDoc(doc(db, 'products', prod.id), {
-        stock: nextStock,
-        status: nextStock === 0 ? 'out_of_stock' : 'active',
-        updatedAt: serverTimestamp(),
-      });
+      if (!firestoreConnected) {
+        saveOfflineProduct(updated);
+        await refreshStorefront(true);
+        return;
+      }
+      const { id, ...rest } = updated;
+      await withFirestoreTimeout(
+        setDoc(
+          doc(db, 'products', id),
+          {
+            ...rest,
+            createdAt: prod.createdAt || serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ),
+        6000,
+        'Update stock'
+      );
       await refreshStorefront(true);
     } catch (err) {
+      if (isOfflineTimeoutOrUnavailableError(err)) {
+        saveOfflineProduct(updated);
+        await refreshStorefront(true);
+        return;
+      }
       setAdminError(err instanceof Error ? err.message : 'Unable to update stock.');
     }
   };
@@ -410,15 +571,19 @@ export function AdminDashboardPage() {
     const safeId = key.replace(/[^a-zA-Z0-9_-]/g, '') || 'cust';
     setAdminError(null);
     try {
-      await setDoc(doc(db, 'customers', safeId), {
-        name: cust.name,
-        phone: cust.phone,
-        district: cust.district,
-        area: cust.area,
-        tag,
-        notes: notes.slice(0, 1000),
-        updatedAt: serverTimestamp(),
-      });
+      await withFirestoreTimeout(
+        setDoc(doc(db, 'customers', safeId), {
+          name: cust.name,
+          phone: cust.phone,
+          district: cust.district,
+          area: cust.area,
+          tag,
+          notes: notes.slice(0, 1000),
+          updatedAt: serverTimestamp(),
+        }),
+        6000,
+        'Update customer CRM'
+      );
       await loadAdminData();
     } catch (err) {
       setAdminError(err instanceof Error ? err.message : 'Unable to update customer record.');
@@ -572,7 +737,10 @@ export function AdminDashboardPage() {
                   </p>
                   <p>
                     {firestoreStatusNote ||
-                      `Open Firebase Console for "${FIREBASE_PROJECT_ID}" → Firestore Database → Create database (enable Cloud Firestore) to activate live cloud sync.`}
+                      `Open Firebase Console for "${FIREBASE_PROJECT_ID}" → Firestore Database → Create database (enable Cloud Firestore) to sync across all customer phones.`}
+                  </p>
+                  <p className="text-amber-800/90">
+                    Products and edits you publish right now are saved in this browser and will stay after refresh.
                   </p>
                 </div>
               </div>
@@ -594,6 +762,44 @@ export function AdminDashboardPage() {
                   Retry
                 </button>
               </div>
+            </div>
+          )}
+
+          {firestoreConnected && pendingOfflineSync && (
+            <div className="rounded-2xl bg-[#FFF4F7] border border-[#F5C2D4] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-[#23131A]">
+              <div className="flex items-start gap-3">
+                <CloudUpload className="w-4 h-4 shrink-0 mt-0.5 text-[#D6336C]" />
+                <div className="space-y-0.5">
+                  <p className="font-semibold">Local Storefront Changes Ready to Sync</p>
+                  <p className="text-[#6D5460]">
+                    You have products, categories, settings, or orders saved locally in this browser. Sync them to Cloud Firestore so all customer devices see them.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={syncingOffline}
+                onClick={handleSyncOfflineToCloud}
+                className="btn-pink-lux px-4 h-10 rounded-xl text-xs font-semibold shrink-0 disabled:opacity-50"
+              >
+                {syncingOffline ? 'Syncing to Cloud...' : 'Sync Local Changes to Firestore'}
+              </button>
+            </div>
+          )}
+
+          {adminNotice && (
+            <div className="rounded-2xl bg-emerald-50 border border-emerald-200 p-4 flex items-start justify-between gap-3 text-xs text-emerald-900">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
+                <span>{adminNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAdminNotice(null)}
+                className="font-semibold underline shrink-0"
+              >
+                Dismiss
+              </button>
             </div>
           )}
 
@@ -797,10 +1003,16 @@ export function AdminDashboardPage() {
             <AdminProductForm
               initialProduct={editingProduct}
               categories={activeCategories}
-              onSaved={async () => {
+              onSaved={async (info) => {
                 await refreshStorefront(true);
                 setEditingProduct(null);
                 setSection('products');
+                setAdminError(null);
+                setAdminNotice(
+                  info?.savedMode === 'offline'
+                    ? 'Product saved & published to your storefront on this browser! It will stay saved after refresh. Create the (default) Firestore database in Firebase Console when ready to sync across all customer phones.'
+                    : 'Product published live to Cloud Firestore and is now visible on your storefront!'
+                );
               }}
               onCancel={() => {
                 setEditingProduct(null);

@@ -1,7 +1,9 @@
 import { useState } from 'react';
-import { doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
+import { doc, getDoc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { CheckCircle2, X, XCircle } from 'lucide-react';
-import { db } from '../../lib/firebase';
+import { db, withFirestoreTimeout } from '../../lib/firebase';
+import { isOfflineTimeoutOrUnavailableError, saveOfflineOrder } from '../../lib/offlineCatalog';
+import { useStore } from '../../context/StoreContext';
 import { formatBDT, getPaymentMethodLabel } from '../../lib/validation';
 import type { Order, OrderStatus, PaymentStatus, Product } from '../../types';
 
@@ -29,6 +31,7 @@ const PAYMENT_STATUSES: PaymentStatus[] = [
 ];
 
 export function AdminOrderModal({ order, onClose, onUpdated }: AdminOrderModalProps) {
+  const { firestoreConnected } = useStore();
   const [orderStatus, setOrderStatus] = useState<OrderStatus>(order.orderStatus);
   const [paymentStatus, setPaymentStatus] = useState<PaymentStatus>(order.paymentStatus);
   const [internalNotes, setInternalNotes] = useState(order.internalNotes || '');
@@ -41,18 +44,40 @@ export function AdminOrderModal({ order, onClose, onUpdated }: AdminOrderModalPr
     setSaving(true);
     setError(null);
 
+    const updatedOrder: Order = {
+      ...order,
+      orderStatus,
+      paymentStatus,
+      internalNotes: internalNotes.trim().slice(0, 1000),
+    };
+
     try {
-      await updateDoc(doc(db, 'orders', order.id), {
-        orderStatus,
-        paymentStatus,
-        internalNotes: internalNotes.trim().slice(0, 1000),
-        updatedAt: serverTimestamp(),
-      });
+      if (!firestoreConnected) {
+        saveOfflineOrder(updatedOrder);
+        await onUpdated();
+        onClose();
+        return;
+      }
+
+      const { id, ...orderRest } = updatedOrder;
+      await withFirestoreTimeout(
+        setDoc(
+          doc(db, 'orders', id),
+          {
+            ...orderRest,
+            createdAt: order.createdAt || serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ),
+        6000,
+        'Update order'
+      );
 
       if (deductStock && orderStatus === 'Confirmed' && order.orderStatus === 'Pending') {
         for (const item of order.items) {
           const prodRef = doc(db, 'products', item.productId);
-          const prodSnap = await getDoc(prodRef);
+          const prodSnap = await withFirestoreTimeout(getDoc(prodRef), 4500, 'Read product stock');
           if (prodSnap.exists()) {
             const p = prodSnap.data() as Omit<Product, 'id'>;
             const currentSizeStock = { ...(p.sizeStock || {}) };
@@ -60,12 +85,16 @@ export function AdminOrderModal({ order, onClose, onUpdated }: AdminOrderModalPr
               currentSizeStock[item.size] = Math.max(0, currentSizeStock[item.size] - item.qty);
             }
             const nextTotalStock = Math.max(0, (p.stock || 0) - item.qty);
-            await updateDoc(prodRef, {
-              sizeStock: currentSizeStock,
-              stock: nextTotalStock,
-              status: nextTotalStock === 0 ? 'out_of_stock' : p.status,
-              updatedAt: serverTimestamp(),
-            });
+            await withFirestoreTimeout(
+              updateDoc(prodRef, {
+                sizeStock: currentSizeStock,
+                stock: nextTotalStock,
+                status: nextTotalStock === 0 ? 'out_of_stock' : p.status,
+                updatedAt: serverTimestamp(),
+              }),
+              4500,
+              'Deduct stock'
+            );
           }
         }
       }
@@ -73,6 +102,12 @@ export function AdminOrderModal({ order, onClose, onUpdated }: AdminOrderModalPr
       await onUpdated();
       onClose();
     } catch (err) {
+      if (isOfflineTimeoutOrUnavailableError(err)) {
+        saveOfflineOrder(updatedOrder);
+        await onUpdated();
+        onClose();
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Failed to update order.');
     } finally {
       setSaving(false);
@@ -83,16 +118,44 @@ export function AdminOrderModal({ order, onClose, onUpdated }: AdminOrderModalPr
     setSaving(true);
     setError(null);
     setPaymentStatus(nextStatus);
+
+    const updatedOrder: Order = {
+      ...order,
+      paymentStatus: nextStatus,
+      orderStatus,
+      internalNotes: internalNotes.trim().slice(0, 1000),
+    };
+
     try {
-      await updateDoc(doc(db, 'orders', order.id), {
-        paymentStatus: nextStatus,
-        orderStatus,
-        internalNotes: internalNotes.trim().slice(0, 1000),
-        updatedAt: serverTimestamp(),
-      });
+      if (!firestoreConnected) {
+        saveOfflineOrder(updatedOrder);
+        await onUpdated();
+        onClose();
+        return;
+      }
+      const { id, ...orderRest } = updatedOrder;
+      await withFirestoreTimeout(
+        setDoc(
+          doc(db, 'orders', id),
+          {
+            ...orderRest,
+            createdAt: order.createdAt || serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ),
+        6000,
+        'Verify payment'
+      );
       await onUpdated();
       onClose();
     } catch (err) {
+      if (isOfflineTimeoutOrUnavailableError(err)) {
+        saveOfflineOrder(updatedOrder);
+        await onUpdated();
+        onClose();
+        return;
+      }
       setError(err instanceof Error ? err.message : `Failed to mark payment as ${nextStatus}.`);
     } finally {
       setSaving(false);

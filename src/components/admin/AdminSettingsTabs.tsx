@@ -1,9 +1,15 @@
 import { useEffect, useState } from 'react';
 import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { Check, KeyRound, Plus, Trash2, Upload } from 'lucide-react';
-import { db, FIREBASE_PROJECT_ID } from '../../lib/firebase';
+import { db, FIREBASE_PROJECT_ID, withFirestoreTimeout } from '../../lib/firebase';
 import { compressImageFile } from '../../lib/imageUpload';
 import { STUDIO_MEDIA_GALLERY } from '../../lib/defaultData';
+import {
+  deleteOfflineBanner,
+  isOfflineTimeoutOrUnavailableError,
+  saveOfflineBanner,
+  saveOfflineSettings,
+} from '../../lib/offlineCatalog';
 import { useStore } from '../../context/StoreContext';
 import { updateStaticAdminPin } from '../../lib/adminPinFallback';
 import type { Banner, BannerPlacement, StorePublicSettings } from '../../types';
@@ -71,16 +77,39 @@ export function AdminSettingsTabs({
     setSaving(true);
     setSavedNotice(null);
     setErrorMsg(null);
+    const cleanedSettings: StorePublicSettings = {
+      ...form,
+      insideDhakaCharge: Math.max(0, Number(form.insideDhakaCharge) || 0),
+      outsideDhakaCharge: Math.max(0, Number(form.outsideDhakaCharge) || 0),
+    };
     try {
-      await setDoc(doc(db, 'settings', 'public'), {
-        ...form,
-        insideDhakaCharge: Math.max(0, Number(form.insideDhakaCharge) || 0),
-        outsideDhakaCharge: Math.max(0, Number(form.outsideDhakaCharge) || 0),
-        updatedAt: serverTimestamp(),
-      });
+      if (!firestoreConnected) {
+        saveOfflineSettings(cleanedSettings);
+        await onRefresh();
+        setSavedNotice('Settings saved and applied on this browser (Cloud Firestore offline).');
+        return;
+      }
+      await withFirestoreTimeout(
+        setDoc(
+          doc(db, 'settings', 'public'),
+          {
+            ...cleanedSettings,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ),
+        6000,
+        'Save settings'
+      );
       await onRefresh();
       setSavedNotice('Settings saved and published to live storefront.');
     } catch (err) {
+      if (isOfflineTimeoutOrUnavailableError(err)) {
+        saveOfflineSettings(cleanedSettings);
+        await onRefresh();
+        setSavedNotice('Settings saved and applied on this browser (Cloud Firestore offline).');
+        return;
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Failed to save settings to Firestore.');
     } finally {
       setSaving(false);
@@ -94,24 +123,55 @@ export function AdminSettingsTabs({
     setSavedNotice(null);
     setErrorMsg(null);
     const id = `banner_${Date.now().toString(36)}`;
+    const bannerObj: Banner = {
+      id,
+      title: bannerTitle.trim(),
+      subtitle: bannerSubtitle.trim(),
+      ctaLabel: bannerCtaLabel.trim() || 'Shop Now',
+      ctaLink: bannerCtaLink.trim() || '/shop',
+      image: bannerImage.trim(),
+      placement: bannerPlacement,
+      isActive: true,
+      sortOrder: 0,
+    };
     try {
-      await setDoc(doc(db, 'banners', id), {
-        title: bannerTitle.trim(),
-        subtitle: bannerSubtitle.trim(),
-        ctaLabel: bannerCtaLabel.trim() || 'Shop Now',
-        ctaLink: bannerCtaLink.trim() || '/shop',
-        image: bannerImage.trim(),
-        placement: bannerPlacement,
-        isActive: true,
-        sortOrder: 0,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      if (!firestoreConnected) {
+        saveOfflineBanner(bannerObj);
+        setBannerTitle('');
+        setBannerSubtitle('');
+        await onRefresh();
+        setSavedNotice('Banner saved and displayed on this browser.');
+        return;
+      }
+      await withFirestoreTimeout(
+        setDoc(doc(db, 'banners', id), {
+          title: bannerObj.title,
+          subtitle: bannerObj.subtitle,
+          ctaLabel: bannerObj.ctaLabel,
+          ctaLink: bannerObj.ctaLink,
+          image: bannerObj.image,
+          placement: bannerObj.placement,
+          isActive: bannerObj.isActive,
+          sortOrder: bannerObj.sortOrder,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+        6000,
+        'Publish banner'
+      );
       setBannerTitle('');
       setBannerSubtitle('');
       await onRefresh();
       setSavedNotice('Promotional ad banner published to website.');
     } catch (err) {
+      if (isOfflineTimeoutOrUnavailableError(err)) {
+        saveOfflineBanner(bannerObj);
+        setBannerTitle('');
+        setBannerSubtitle('');
+        await onRefresh();
+        setSavedNotice('Banner saved and displayed on this browser.');
+        return;
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Failed to publish banner.');
     } finally {
       setSaving(false);
@@ -120,21 +180,40 @@ export function AdminSettingsTabs({
 
   const handleToggleBanner = async (banner: Banner) => {
     setErrorMsg(null);
+    const updated: Banner = { ...banner, isActive: !banner.isActive };
     try {
-      await setDoc(doc(db, 'banners', banner.id), {
-        title: banner.title,
-        subtitle: banner.subtitle,
-        ctaLabel: banner.ctaLabel,
-        ctaLink: banner.ctaLink,
-        image: banner.image,
-        placement: banner.placement,
-        isActive: !banner.isActive,
-        sortOrder: banner.sortOrder,
-        createdAt: banner.createdAt || serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      if (!firestoreConnected) {
+        saveOfflineBanner(updated);
+        await onRefresh();
+        return;
+      }
+      await withFirestoreTimeout(
+        setDoc(
+          doc(db, 'banners', banner.id),
+          {
+            title: banner.title,
+            subtitle: banner.subtitle,
+            ctaLabel: banner.ctaLabel,
+            ctaLink: banner.ctaLink,
+            image: banner.image,
+            placement: banner.placement,
+            isActive: !banner.isActive,
+            sortOrder: banner.sortOrder,
+            createdAt: banner.createdAt || serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        ),
+        6000,
+        'Toggle banner'
+      );
       await onRefresh();
     } catch (err) {
+      if (isOfflineTimeoutOrUnavailableError(err)) {
+        saveOfflineBanner(updated);
+        await onRefresh();
+        return;
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Failed to toggle banner.');
     }
   };
@@ -142,9 +221,24 @@ export function AdminSettingsTabs({
   const handleDeleteBanner = async (bannerId: string) => {
     setErrorMsg(null);
     try {
-      await deleteDoc(doc(db, 'banners', bannerId));
+      if (!firestoreConnected) {
+        deleteOfflineBanner(bannerId);
+        await onRefresh();
+        return;
+      }
+      await withFirestoreTimeout(
+        deleteDoc(doc(db, 'banners', bannerId)),
+        6000,
+        'Delete banner'
+      );
+      deleteOfflineBanner(bannerId);
       await onRefresh();
     } catch (err) {
+      if (isOfflineTimeoutOrUnavailableError(err)) {
+        deleteOfflineBanner(bannerId);
+        await onRefresh();
+        return;
+      }
       setErrorMsg(err instanceof Error ? err.message : 'Failed to delete banner.');
     }
   };

@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, CheckCircle2, Copy, ExternalLink, Landmark, Lock, MessageCircle, ShieldCheck } from 'lucide-react';
 import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import { db, withFirestoreTimeout } from '../lib/firebase';
+import { saveOfflineOrder } from '../lib/offlineCatalog';
 import {
   BANGLADESH_DISTRICTS,
   BLUEPRINT_LIMITS,
@@ -198,8 +199,13 @@ export function CheckoutPage() {
     const whatsappUrl = buildWhatsAppOrderUrl(savedOrder, storeWhatsapp);
 
     try {
-      await setDoc(doc(db, 'orders', orderDocId), orderPayload);
+      await withFirestoreTimeout(
+        setDoc(doc(db, 'orders', orderDocId), orderPayload),
+        4500,
+        'Save order'
+      );
     } catch (err) {
+      saveOfflineOrder(savedOrder);
       console.warn('Firestore order save note:', err instanceof Error ? err.message : err);
     }
 

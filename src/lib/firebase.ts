@@ -113,3 +113,27 @@ export async function checkFirestoreHealth(): Promise<{ connected: boolean; reas
     return { connected: false, reason: msg };
   }
 }
+
+export async function withFirestoreTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs = 6000,
+  actionLabel = 'Firestore request'
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new Error(
+              `FIRESTORE_TIMEOUT: ${actionLabel} timed out because Cloud Firestore (${FIREBASE_PROJECT_ID}) is offline or its (default) database is not created yet.`
+            )
+          );
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}

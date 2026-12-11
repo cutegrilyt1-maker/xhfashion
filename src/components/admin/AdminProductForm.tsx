@@ -1,16 +1,21 @@
 import { useState } from 'react';
-import { doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { ImagePlus, Plus, Star, Trash2, Upload } from 'lucide-react';
-import { db } from '../../lib/firebase';
+import { db, withFirestoreTimeout } from '../../lib/firebase';
 import { compressImageFile } from '../../lib/imageUpload';
 import { STUDIO_MEDIA_GALLERY } from '../../lib/defaultData';
+import {
+  isOfflineTimeoutOrUnavailableError,
+  saveOfflineProduct,
+} from '../../lib/offlineCatalog';
 import { BLUEPRINT_LIMITS, isValidSafeUrl, slugify } from '../../lib/validation';
+import { useStore } from '../../context/StoreContext';
 import type { Category, Product, ProductStatus, SizeChartType } from '../../types';
 
 interface AdminProductFormProps {
   initialProduct?: Product | null;
   categories: Category[];
-  onSaved: () => Promise<void>;
+  onSaved: (info?: { savedMode: 'cloud' | 'offline' }) => Promise<void>;
   onCancel: () => void;
 }
 
@@ -20,6 +25,7 @@ export function AdminProductForm({
   onSaved,
   onCancel,
 }: AdminProductFormProps) {
+  const { firestoreConnected } = useStore();
   const isEditing = Boolean(initialProduct);
 
   const [name, setName] = useState(initialProduct?.name || '');
@@ -109,7 +115,7 @@ export function AdminProductForm({
       const selected = Array.from(files).slice(0, remainingSlots);
       const compressedList: string[] = [];
       for (const file of selected) {
-        const compressed = await compressImageFile(file, { maxWidth: 820, maxBytes: 120_000 });
+        const compressed = await compressImageFile(file, { maxWidth: 760, maxBytes: 85_000 });
         compressedList.push(compressed);
       }
       setImages((prev) => [...prev, ...compressedList].slice(0, 6));
@@ -172,7 +178,7 @@ export function AdminProductForm({
     setSaving(true);
     const productId = initialProduct?.id || `prod_${slugify(cleanName).slice(0, 24)}_${Date.now().toString(36)}`;
 
-    const payload = {
+    const firestorePayload = {
       name: cleanName,
       slug: cleanSlug,
       description: description.trim().slice(0, BLUEPRINT_LIMITS.PRODUCT_DESC_MAX),
@@ -188,7 +194,7 @@ export function AdminProductForm({
       fabric: fabric.trim().slice(0, 120),
       gsm: gsm.trim().slice(0, 40),
       sizeChartType,
-      status: totalStock === 0 && status === 'active' ? 'out_of_stock' : status,
+      status: (totalStock === 0 && status === 'active' ? 'out_of_stock' : status) as ProductStatus,
       isActive,
       isFeatured,
       isNewArrival,
@@ -202,21 +208,77 @@ export function AdminProductForm({
       updatedAt: serverTimestamp(),
     };
 
+    const localProduct: Product = {
+      id: productId,
+      name: firestorePayload.name,
+      slug: firestorePayload.slug,
+      description: firestorePayload.description,
+      category: firestorePayload.category,
+      price: firestorePayload.price,
+      discountPrice: firestorePayload.discountPrice,
+      sizes: firestorePayload.sizes,
+      sizeStock: firestorePayload.sizeStock,
+      colors: firestorePayload.colors,
+      images: firestorePayload.images,
+      stock: firestorePayload.stock,
+      sku: firestorePayload.sku,
+      fabric: firestorePayload.fabric,
+      gsm: firestorePayload.gsm,
+      sizeChartType: firestorePayload.sizeChartType,
+      status: firestorePayload.status,
+      isActive: firestorePayload.isActive,
+      isFeatured: firestorePayload.isFeatured,
+      isNewArrival: firestorePayload.isNewArrival,
+      isBestSeller: firestorePayload.isBestSeller,
+      isTrending: firestorePayload.isTrending,
+      isSpecialOffer: firestorePayload.isSpecialOffer,
+      isSeasonal: firestorePayload.isSeasonal,
+      saleBadge: firestorePayload.saleBadge,
+      sortOrder: firestorePayload.sortOrder,
+      popularity: firestorePayload.popularity,
+    };
+
     try {
-      if (isEditing && initialProduct) {
-        await updateDoc(doc(db, 'products', initialProduct.id), payload);
-      } else {
-        await setDoc(doc(db, 'products', productId), {
-          ...payload,
-          createdAt: serverTimestamp(),
-        });
+      if (!firestoreConnected) {
+        saveOfflineProduct(localProduct);
+        await onSaved({ savedMode: 'offline' });
+        return;
       }
-      await onSaved();
+
+      if (isEditing && initialProduct) {
+        await withFirestoreTimeout(
+          setDoc(
+            doc(db, 'products', initialProduct.id),
+            {
+              ...firestorePayload,
+              createdAt: initialProduct.createdAt || serverTimestamp(),
+            },
+            { merge: true }
+          ),
+          6000,
+          'Update product'
+        );
+      } else {
+        await withFirestoreTimeout(
+          setDoc(doc(db, 'products', productId), {
+            ...firestorePayload,
+            createdAt: serverTimestamp(),
+          }),
+          6000,
+          'Publish product'
+        );
+      }
+      await onSaved({ savedMode: 'cloud' });
     } catch (err) {
+      if (isOfflineTimeoutOrUnavailableError(err)) {
+        saveOfflineProduct(localProduct);
+        await onSaved({ savedMode: 'offline' });
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'Unable to save product to Firestore.';
       setError(
         msg.includes('permission') || msg.includes('PERMISSION_DENIED')
-          ? 'Firestore rejected this write due to security rules. Check Admin Profile or Firebase Console rules.'
+          ? 'Firestore security rules rejected this write. In Firebase Console → Firestore Database → Rules, allow storefront & admin writes (or use Test mode while configuring).'
           : msg
       );
     } finally {
