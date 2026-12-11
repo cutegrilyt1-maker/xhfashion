@@ -1,0 +1,135 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Playfair Display", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-rose-brand: #D6336C;
+  --color-rose-deep: #B82356;
+  --color-rose-soft: #FFF0F5;
+  --color-gold-warm: #D4B483;
+  --color-gold-champagne: #F5E7CE;
+  --color-gold-border: #EADBCB;
+  --color-ink-plum: #23131A;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    -webkit-tap-highlight-color: transparent;
+    background-color: #FFF9FB;
+    color: #23131A;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Luxury Rose-Pink Button with Satin Sheen Animation (compositor-only) */
+.btn-pink-lux {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(135deg, #E2447E 0%, #D6336C 52%, #BC2258 100%);
+  color: #FFFFFF;
+  border: 1px solid rgba(245, 231, 206, 0.45);
+  box-shadow: 0 8px 20px -8px rgba(214, 51, 108, 0.5);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 180ms cubic-bezier(0.16, 1, 0.3, 1), filter 180ms ease;
+}
+
+.btn-pink-lux::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 245, 230, 0.32) 48%,
+    rgba(255, 255, 255, 0.42) 52%,
+    transparent 78%
+  );
+  transform: translateX(-125%);
+  transition: transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+.btn-pink-lux:hover:not(:disabled) {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 28px -10px rgba(214, 51, 108, 0.62);
+}
+
+.btn-pink-lux:hover:not(:disabled)::after {
+  transform: translateX(125%);
+}
+
+.btn-pink-lux:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+/* White-Gold Boutique Secondary Button */
+.btn-gold-lux {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(180deg, #FFFFFF 0%, #FFF9F3 100%);
+  color: #23131A;
+  border: 1px solid #D9BA8C;
+  box-shadow: 0 4px 14px -6px rgba(198, 160, 104, 0.35);
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), border-color 180ms ease, box-shadow 180ms ease, background-color 180ms ease;
+}
+
+.btn-gold-lux:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: #D6336C;
+  box-shadow: 0 10px 22px -8px rgba(214, 51, 108, 0.22);
+}
+
+.btn-gold-lux:active:not(:disabled) {
+  transform: translateY(0) scale(0.985);
+}
+
+/* White-Gold Hairline Divider Accent */
+.gold-divider {
+  background: linear-gradient(90deg, transparent 0%, #DFC191 50%, transparent 100%);
+}
+
+/* Hide horizontal scrollbar smoothly on mobile category rails */
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Custom thin scrollbar for drawers and tables */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(214, 51, 108, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(214, 51, 108, 0.45);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

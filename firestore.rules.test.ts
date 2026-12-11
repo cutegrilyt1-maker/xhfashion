@@ -1,0 +1,103 @@
+/**
+ * Firestore Security Rules Verification Specification (Dirty Dozen)
+ * Documents expected PERMISSION_DENIED outcomes for adversarial payloads against firestore.rules.
+ */
+
+export const DIRTY_DOZEN_CASES = [
+  {
+    name: '01. Unauthenticated Product Create',
+    actor: 'guest',
+    operation: 'create',
+    path: '/products/prod_01',
+    payload: { name: 'Fake Tee', price: 100 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '02. Non-Admin Email Reading Orders',
+    actor: 'other@example.com (verified)',
+    operation: 'list',
+    path: '/orders',
+    payload: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '03. Unverified Admin Spoof on Product Update',
+    actor: 'cutegrilyt1@gmail.com (email_verified=false)',
+    operation: 'update',
+    path: '/products/prod_01',
+    payload: { price: 1 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '04. Guest Reading Inactive/Draft Product',
+    actor: 'guest',
+    operation: 'get',
+    path: '/products/draft_01',
+    payload: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '05. Guest Scraping Orders Collection',
+    actor: 'guest',
+    operation: 'list',
+    path: '/orders',
+    payload: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '06. Guest Order Forging Confirmed/Verified Status',
+    actor: 'guest',
+    operation: 'create',
+    path: '/orders/ord_bad_status',
+    payload: { orderStatus: 'Delivered', paymentStatus: 'Verified' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '07. Guest Order Total Tampering',
+    actor: 'guest',
+    operation: 'create',
+    path: '/orders/ord_bad_total',
+    payload: { subtotal: 850, deliveryCharge: 70, grandTotal: 10 },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '08. Shadow Field Injection on Order Create',
+    actor: 'guest',
+    operation: 'create',
+    path: '/orders/ord_shadow',
+    payload: { extraPrivilegeField: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '09. Path Variable Poisoning (>128 chars)',
+    actor: 'guest',
+    operation: 'create',
+    path: `/orders/${'x'.repeat(160)}`,
+    payload: {},
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '10. Guest Reading Private Admin Settings',
+    actor: 'guest',
+    operation: 'get',
+    path: '/settings/admin',
+    payload: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '11. Guest Reading Customer CRM Records',
+    actor: 'guest',
+    operation: 'list',
+    path: '/customers',
+    payload: null,
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: '12. Client-Forged Timestamp on Order Create',
+    actor: 'guest',
+    operation: 'create',
+    path: '/orders/ord_bad_time',
+    payload: { createdAt: '2020-01-01T00:00:00Z' },
+    expected: 'PERMISSION_DENIED',
+  },
+];

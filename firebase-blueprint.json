@@ -1,0 +1,267 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Clothing or fashion accessory item in the XH FASHION catalog.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 160, "pattern": "^[a-z0-9-]+$" },
+        "description": { "type": "string", "maxLength": 4000 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "price": { "type": "number" },
+        "discountPrice": { "type": "number" },
+        "sizes": { "type": "array" },
+        "sizeStock": { "type": "object" },
+        "colors": { "type": "array" },
+        "images": { "type": "array" },
+        "stock": { "type": "number" },
+        "sku": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "fabric": { "type": "string", "maxLength": 120 },
+        "gsm": { "type": "string", "maxLength": 40 },
+        "sizeChartType": { "type": "string", "enum": ["tops", "bottoms", "panjabi", "accessories"] },
+        "status": { "type": "string", "enum": ["active", "draft", "out_of_stock"] },
+        "isActive": { "type": "boolean" },
+        "isFeatured": { "type": "boolean" },
+        "isNewArrival": { "type": "boolean" },
+        "isBestSeller": { "type": "boolean" },
+        "isTrending": { "type": "boolean" },
+        "isSpecialOffer": { "type": "boolean" },
+        "isSeasonal": { "type": "boolean" },
+        "saleBadge": { "type": "string", "maxLength": 40 },
+        "sortOrder": { "type": "number" },
+        "popularity": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name",
+        "slug",
+        "description",
+        "category",
+        "price",
+        "discountPrice",
+        "sizes",
+        "sizeStock",
+        "colors",
+        "images",
+        "stock",
+        "sku",
+        "fabric",
+        "gsm",
+        "sizeChartType",
+        "status",
+        "isActive",
+        "isFeatured",
+        "isNewArrival",
+        "isBestSeller",
+        "isTrending",
+        "isSpecialOffer",
+        "isSeasonal",
+        "saleBadge",
+        "sortOrder",
+        "popularity",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Category": {
+      "title": "Category",
+      "description": "Product taxonomy category managed by the admin.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-z0-9-]+$" },
+        "description": { "type": "string", "maxLength": 300 },
+        "image": { "type": "string", "maxLength": 250000 },
+        "sortOrder": { "type": "number" },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "slug", "description", "image", "sortOrder", "isActive", "createdAt", "updatedAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer order with product snapshots, delivery details, and payment verification state.",
+      "type": "object",
+      "properties": {
+        "orderCode": { "type": "string", "minLength": 6, "maxLength": 24, "pattern": "^XH-[A-Z0-9-]+$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 25, "pattern": "^[0-9+\\-\\s()]{7,25}$" },
+        "altPhone": { "type": "string", "maxLength": 25 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "area": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "fullAddress": { "type": "string", "minLength": 5, "maxLength": 300 },
+        "deliveryInstructions": { "type": "string", "maxLength": 300 },
+        "deliveryZone": { "type": "string", "enum": ["inside_dhaka", "outside_dhaka"] },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "deliveryCharge": { "type": "number" },
+        "grandTotal": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["cod", "bkash", "nagad", "dbbl"] },
+        "paymentStatus": { "type": "string", "enum": ["Unpaid (COD)", "Pending Verification", "Verified", "Rejected", "Failed"] },
+        "transactionId": { "type": "string", "maxLength": 80 },
+        "paymentScreenshotUrl": { "type": "string", "maxLength": 500 },
+        "orderStatus": { "type": "string", "enum": ["Pending", "Confirmed", "Processing", "Shipped", "Delivered", "Cancelled"] },
+        "internalNotes": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderCode",
+        "customerName",
+        "phone",
+        "altPhone",
+        "district",
+        "area",
+        "fullAddress",
+        "deliveryInstructions",
+        "deliveryZone",
+        "items",
+        "subtotal",
+        "deliveryCharge",
+        "grandTotal",
+        "paymentMethod",
+        "paymentStatus",
+        "transactionId",
+        "paymentScreenshotUrl",
+        "orderStatus",
+        "internalNotes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Banner": {
+      "title": "Banner",
+      "description": "Homepage hero or promotional banner controlled from Admin Panel.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "subtitle": { "type": "string", "maxLength": 300 },
+        "ctaLabel": { "type": "string", "maxLength": 40 },
+        "ctaLink": { "type": "string", "maxLength": 200 },
+        "image": { "type": "string", "maxLength": 250000 },
+        "placement": { "type": "string", "enum": ["hero", "promo_1", "promo_2"] },
+        "isActive": { "type": "boolean" },
+        "sortOrder": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "subtitle", "ctaLabel", "ctaLink", "image", "placement", "isActive", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "StorePublicSettings": {
+      "title": "StorePublicSettings",
+      "description": "Publicly readable store branding, delivery rates, payment instructions, and policy pages.",
+      "type": "object",
+      "properties": {
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "logoText": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "logoUrl": { "type": "string", "maxLength": 250000 },
+        "announcementText": { "type": "string", "maxLength": 240 },
+        "heroHeadline": { "type": "string", "maxLength": 120 },
+        "heroSubtitle": { "type": "string", "maxLength": 200 },
+        "heroCtaText": { "type": "string", "maxLength": 40 },
+        "heroImage": { "type": "string", "maxLength": 250000 },
+        "whatsappNumber": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "contactPhone": { "type": "string", "maxLength": 30 },
+        "contactEmail": { "type": "string", "maxLength": 120 },
+        "storeAddress": { "type": "string", "maxLength": 300 },
+        "instagramUrl": { "type": "string", "maxLength": 300 },
+        "facebookUrl": { "type": "string", "maxLength": 300 },
+        "tiktokUrl": { "type": "string", "maxLength": 300 },
+        "footerTagline": { "type": "string", "maxLength": 240 },
+        "insideDhakaCharge": { "type": "number" },
+        "outsideDhakaCharge": { "type": "number" },
+        "codEnabled": { "type": "boolean" },
+        "bkashEnabled": { "type": "boolean" },
+        "bkashNumber": { "type": "string", "maxLength": 30 },
+        "bkashInstructions": { "type": "string", "maxLength": 600 },
+        "nagadEnabled": { "type": "boolean" },
+        "nagadNumber": { "type": "string", "maxLength": 30 },
+        "nagadInstructions": { "type": "string", "maxLength": 600 },
+        "dbblEnabled": { "type": "boolean" },
+        "dbblBankName": { "type": "string", "maxLength": 120 },
+        "dbblAccountType": { "type": "string", "maxLength": 120 },
+        "dbblAccountNumber": { "type": "string", "maxLength": 60 },
+        "dbblInstructions": { "type": "string", "maxLength": 600 },
+        "featuredCollectionTitle": { "type": "string", "maxLength": 100 },
+        "deliveryInfo": { "type": "string", "maxLength": 2000 },
+        "returnPolicy": { "type": "string", "maxLength": 4000 },
+        "privacyPolicy": { "type": "string", "maxLength": 4000 },
+        "termsAndConditions": { "type": "string", "maxLength": 4000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "storeName",
+        "logoText",
+        "announcementText",
+        "heroHeadline",
+        "heroSubtitle",
+        "whatsappNumber",
+        "insideDhakaCharge",
+        "outsideDhakaCharge",
+        "codEnabled",
+        "bkashEnabled",
+        "nagadEnabled",
+        "dbblEnabled",
+        "updatedAt"
+      ]
+    },
+    "CustomerRecord": {
+      "title": "CustomerRecord",
+      "description": "Admin-managed customer CRM note and tag record keyed by normalized phone.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 7, "maxLength": 25 },
+        "district": { "type": "string", "maxLength": 60 },
+        "area": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "tag": { "type": "string", "enum": ["Standard", "VIP", "Repeat", "Flagged"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "phone", "notes", "tag", "updatedAt"]
+    },
+    "NewsletterSubscriber": {
+      "title": "NewsletterSubscriber",
+      "description": "Newsletter subscription email captured from storefront footer.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 5, "maxLength": 120, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Product catalog documents. Active products are publicly readable; only verified admin can write."
+    },
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Storefront categories. Active categories are publicly readable; only verified admin can write."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders. Guest visitors can create strictly validated Pending orders; only verified admin can read, list, update, or delete."
+    },
+    "/banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/Banner" },
+      "description": "Promotional banners. Active banners are publicly readable; only verified admin can write."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StorePublicSettings" },
+      "description": "Store settings. Only settings/public is readable by visitors; settings/admin and all writes require verified admin."
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/CustomerRecord" },
+      "description": "Admin-only customer CRM notes and tags."
+    },
+    "/newsletter/{subscriberId}": {
+      "schema": { "$ref": "#/entities/NewsletterSubscriber" },
+      "description": "Public newsletter subscription creation; admin-only reading and management."
+    }
+  }
+}

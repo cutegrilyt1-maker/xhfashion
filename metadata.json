@@ -1,0 +1,8 @@
+{
+  "name": "XH FASHION",
+  "description": "XH FASHION — Premium modern minimal clothing store with real-time catalog, guest checkout, WhatsApp ordering, and private admin dashboard.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
